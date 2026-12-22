@@ -19,6 +19,12 @@ struct tensor_reload_source {
     size_t        nbytes        = 0;
     int64_t       last_mtime    = 0;
     int64_t       last_mtime_ns = 0;
+    uint64_t      last_dev      = 0;
+    uint64_t      last_ino      = 0;
+    uint64_t      original_dev  = 0;
+    uint64_t      original_ino  = 0;
+    int64_t       original_mtime    = 0;
+    int64_t       original_mtime_ns = 0;
 
     ggml_backend_buffer_t original_buffer = nullptr;
     void                * original_data   = nullptr;

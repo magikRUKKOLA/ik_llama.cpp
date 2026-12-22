@@ -369,6 +369,14 @@ reload_info::reload_info(const llama_model_loader & ml) : fp8_w8a8(ml.fp8_w8a8) 
 #ifdef __linux__
         src.last_mtime_ns = st.st_mtim.tv_nsec;
 #endif
+        src.last_dev = (uint64_t) st.st_dev;
+        src.last_ino = (uint64_t) st.st_ino;
+        src.original_dev = (uint64_t) st.st_dev;
+        src.original_ino = (uint64_t) st.st_ino;
+        src.original_mtime = st.st_mtime;
+#ifdef __linux__
+        src.original_mtime_ns = st.st_mtim.tv_nsec;
+#endif
         tensor_reload_sources[ggml_get_name(w.tensor)] = std::move(src);
     }
 }
@@ -930,6 +938,8 @@ bool reload_info::reload_tensor(const char * name, llama_model & model) {
 #ifdef __linux__
     changed = changed || (st.st_mtim.tv_nsec != src.last_mtime_ns);
 #endif
+    changed = changed || ((uint64_t) st.st_dev != src.last_dev);
+    changed = changed || ((uint64_t) st.st_ino != src.last_ino);
     if (!changed) return false;
 
     size_t off = 0, file_nbytes = 0;
@@ -988,17 +998,29 @@ bool reload_info::reload_tensor(const char * name, llama_model & model) {
     // A same-dtype swap reattaches the original buffer and refreshes its data;
     // that is impossible when the original data lives inside a read-only file
     // mapping, so refuse instead of silently keeping the old weights
-    if (returning && tensor_data_in_mmap(model, src.original_data)) {
+    bool original_file = ((uint64_t) st.st_dev == src.original_dev && (uint64_t) st.st_ino == src.original_ino);
+#ifdef __linux__
+    original_file = original_file && st.st_mtime == src.original_mtime && st.st_mtim.tv_nsec == src.original_mtime_ns;
+#else
+    original_file = original_file && st.st_mtime == src.original_mtime;
+#endif
+    bool mmap_restore = returning && tensor_data_in_mmap(model, src.original_data);
+    if (mmap_restore && !original_file) {
         LLAMA_LOG_WARN("hotswap: tensor '%s' cannot be hot-swapped: its original data is mmap-backed (read-only); skipping\n", name);
         return false;
     }
-    if (returning && model.defer_ple_copies && ggml_backend_buffer_is_host(src.original_buffer)) {
+    if (mmap_restore) {
+        LLAMA_LOG_INFO("hotswap: tensor '%s' restored to its original mmap-backed file; reattaching without copying\n", name);
+    }
+    if (returning && model.defer_ple_copies && ggml_backend_buffer_is_host(src.original_buffer) && !original_file) {
         LLAMA_LOG_WARN("hotswap: tensor '%s' cannot be hot-swapped: --defer-ple copied it out of a file mapping; skipping\n", name);
         return false;
     }
 
     std::vector<char> host_buf;
-    if (!returning) {
+    if (mmap_restore) {
+        // Reattaching the original mapping is enough: the original file is unchanged.
+    } else if (!returning) {
         if (curr_type != tensor->type) {
             if (!apply_tensor_type_change(model, tensor, src, curr_type)) return false;
         }
@@ -1052,6 +1074,8 @@ bool reload_info::reload_tensor(const char * name, llama_model & model) {
 #ifdef __linux__
         src.last_mtime_ns = st.st_mtim.tv_nsec;
 #endif
+        src.last_dev = (uint64_t) st.st_dev;
+        src.last_ino = (uint64_t) st.st_ino;
     }
     return ok;
 }
@@ -1074,6 +1098,8 @@ bool reload_info::reload_changed_tensors(llama_model & model) {
 #ifdef __linux__
         changed = changed || (st.st_mtim.tv_nsec != src.last_mtime_ns);
 #endif
+        changed = changed || ((uint64_t) st.st_dev != src.last_dev);
+        changed = changed || ((uint64_t) st.st_ino != src.last_ino);
         if (!changed) continue;
 
         size_t off = 0, nbytes = 0;
