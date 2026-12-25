@@ -16874,6 +16874,12 @@ bool llama_reload_changed_tensors(struct llama_context * ctx) {
     if (!model.reload) return false;
     bool result = model.reload->reload_changed_tensors(model);
     if (result) {
+#ifdef GGML_USE_CUDA
+        // CUDA backend contexts are keyed by the llama_context pointer (see
+        // ggml_backend_cuda_init calls in llama_new_context_with_model), not
+        // by the llama_model pointer.
+        ggml_backend_cuda_invalidate_graphs(ctx);
+#endif
         // Reset cached compute graphs so they are rebuilt with new tensor pointers/sizes
         ctx->prev.reset();
         ctx->prev_mtp.reset();
