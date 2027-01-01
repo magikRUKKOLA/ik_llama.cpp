@@ -6822,6 +6822,14 @@ GGML_CALL static bool ggml_backend_cuda_offload_op(ggml_backend_t backend, const
     // as the condition for offloading model weights residing in RAM to the GPU.
     // In this case, the number of tokens is not as usual in op->ne[1] but rather in op->ne[2].
     if (op->op == GGML_OP_MUL_MAT_ID || op->op == GGML_OP_MOE_FUSED_UP_GATE) {
+        // Host-resident routed experts are intentionally kept on the CPU: offloading
+        // them copies the full expert tensor into the compute buffer (e.g. 48 x 1632 MiB
+        // for GLM-5.4), which can OOM the context.  An explicit per-byte offload policy
+        // can still opt in.
+        if (ctx->offload_batch_size_per_byte < 0 && op->src[0]->buffer &&
+                ggml_backend_buffer_is_host(op->src[0]->buffer) && op->src[0]->ne[2] > 1) {
+            return false;
+        }
         if (ctx->offload_batch_size_per_byte >= 0) {
             auto src0 = op->src[0];
             auto row_size = ggml_row_size(src0->type, src0->ne[0]);
